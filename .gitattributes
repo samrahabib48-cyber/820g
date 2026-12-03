@@ -1,0 +1,16 @@
+# Shell scripts and makefiles must keep LF endings. Git on Windows converts
+# to CRLF by default, which makes bash scripts fail with
+# "$'\r': command not found" and breaks the CI run.
+* text=auto eol=lf
+
+*.sh    text eol=lf
+*.py    text eol=lf
+*.mk    text eol=lf
+*.yml   text eol=lf
+*.yaml  text eol=lf
+*.fstab text eol=lf
+*.flags text eol=lf
+*.md    text eol=lf
+
+# The kernel is a binary blob; never touch it.
+prebuilt/kernel binary

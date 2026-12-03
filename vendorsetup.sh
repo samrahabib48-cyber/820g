@@ -1,0 +1,3 @@
+add_lunch_combo twrp_htc_a50mgp_dug-user
+add_lunch_combo twrp_htc_a50mgp_dug-userdebug
+add_lunch_combo twrp_htc_a50mgp_dug-eng

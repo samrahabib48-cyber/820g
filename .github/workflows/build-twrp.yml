@@ -1,0 +1,233 @@
+name: Build TWRP recovery
+
+#
+# Builds recovery.img for HTC Desire 820G+ dual sim (a50mgp_dug, MT6592)
+# on GitHub-hosted runners, so nothing heavy runs on your own machine.
+#
+# Free-tier notes:
+#   - Public repository  -> unlimited Actions minutes.
+#   - Private repository -> 2,000 min/month. A full build is ~60-120 min,
+#                           so roughly 15-30 builds per month.
+#   - The runner has ~14 GB of workspace disk by default. The "Free disk
+#     space" step reclaims ~30 GB. Without it the repo sync fails.
+#
+
+on:
+  workflow_dispatch:
+    inputs:
+      twrp_branch:
+        description: "TWRP manifest branch"
+        required: true
+        default: twrp-7.1
+        type: choice
+        options:
+          - twrp-6.0
+          - twrp-7.1
+          - twrp-8.1
+      allow_empty_cmdline:
+        description: "Build even with an empty BOARD_KERNEL_CMDLINE (image may not boot)"
+        required: false
+        default: false
+        type: boolean
+  push:
+    tags:
+      - "v*"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  DEVICE: htc_a50mgp_dug
+  VENDOR: htc
+  TWRP_BRANCH: ${{ inputs.twrp_branch || 'twrp-7.1' }}
+  MANIFEST: https://github.com/minimal-manifest-twrp/platform_manifest_twrp_aosp.git
+
+jobs:
+  # ---------------------------------------------------------------------------
+  # Fast gate: catches tree mistakes in seconds instead of after a 90 min build.
+  # ---------------------------------------------------------------------------
+  preflight:
+    name: Static tree checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run preflight
+        run: python3 preflight.py
+
+  # ---------------------------------------------------------------------------
+  # The build.
+  # ---------------------------------------------------------------------------
+  build:
+    name: Build recovery.img
+    needs: preflight
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Free disk space
+        run: |
+          set -euo pipefail
+          echo "=== before ==="
+          df -h /
+          sudo rm -rf /usr/share/dotnet
+          sudo rm -rf /usr/local/lib/android
+          sudo rm -rf /opt/ghc
+          sudo rm -rf /opt/hostedtoolcache/CodeQL
+          sudo rm -rf /usr/local/share/boost
+          sudo rm -rf "${AGENT_TOOLSDIRECTORY:-/opt/hostedtoolcache}"
+          sudo apt-get clean
+          echo "=== after ==="
+          df -h /
+          avail=$(df -BG --output=avail / | tail -1 | tr -dc '0-9')
+          echo "free: ${avail}G"
+          if [ "${avail}" -lt 60 ]; then
+            echo "::error::Only ${avail}G free after cleanup; need 60G+ for the sync."
+            exit 1
+          fi
+
+      - name: Install build dependencies
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            git-core gnupg flex bison build-essential zip curl \
+            zlib1g-dev gcc-multilib g++-multilib libc6-dev-i386 \
+            x11proto-core-dev libx11-dev libgl1-mesa-dev libxml2-utils \
+            xsltproc unzip fontconfig python3 bc rsync ccache
+
+      - name: Inject kernel cmdline from repository variable
+        env:
+          CMDLINE: ${{ vars.BOARD_KERNEL_CMDLINE }}
+        run: |
+          set -euo pipefail
+          if [ -n "${CMDLINE:-}" ]; then
+            python3 scripts/inject_cmdline.py "${CMDLINE}" BoardConfig.mk
+            echo "Injected BOARD_KERNEL_CMDLINE from repository variable."
+          else
+            echo "No BOARD_KERNEL_CMDLINE repository variable set."
+          fi
+          grep -nE '^BOARD_KERNEL_CMDLINE' BoardConfig.mk
+      - name: Guard against an empty kernel cmdline
+        if: ${{ inputs.allow_empty_cmdline != true }}
+        run: |
+          set -euo pipefail
+          if ! grep -qE '^BOARD_KERNEL_CMDLINE[ \t]*:?=[ \t]*[^[:space:]]' BoardConfig.mk; then
+            echo "::error::BOARD_KERNEL_CMDLINE is empty."
+            echo "::error::Set it in Settings > Secrets and variables > Actions > Variables"
+            echo "::error::as BOARD_KERNEL_CMDLINE, extracted from this handset's stock boot.img."
+            echo "::error::A wrong or empty cmdline produces an image that flashes but never boots."
+            exit 1
+          fi
+          echo "Kernel cmdline present."
+
+      - name: Install repo
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/bin"
+          curl -fsSL https://storage.googleapis.com/git-repo-downloads/repo -o "$HOME/bin/repo"
+          chmod a+x "$HOME/bin/repo"
+          echo "$HOME/bin" >> "$GITHUB_PATH"
+
+      - name: Sync TWRP source
+        run: |
+          set -euo pipefail
+          git config --global user.name  "github-actions"
+          git config --global user.email "github-actions@users.noreply.github.com"
+          git config --global color.ui false
+          mkdir -p "$HOME/twrp"
+          cd "$HOME/twrp"
+          repo init --depth=1 -u "$MANIFEST" -b "$TWRP_BRANCH"
+          repo sync -j"$(nproc)" --force-sync --no-clone-bundle --no-tags
+          echo "=== disk after sync ==="
+          df -h /
+
+      - name: Install device tree
+        run: |
+          set -euo pipefail
+          DEST="$HOME/twrp/device/$VENDOR/$DEVICE"
+          mkdir -p "$(dirname "$DEST")"
+          # Only the device tree belongs in the source tree. The CI tooling
+          # (workflow, tests, validators) stays out of it.
+          rsync -a \
+            --exclude '.git' \
+            --exclude '.github' \
+            --exclude '.perch' \
+            --exclude 'scripts' \
+            --exclude 'build.sh' \
+            --exclude 'preflight.py' \
+            --exclude 'validate_workflow.py' \
+            --exclude 'test_workflow_steps.sh' \
+            --exclude 'README.md' \
+            --exclude '.gitignore' \
+            "$GITHUB_WORKSPACE/" "$DEST/"
+          echo "Installed at $DEST"
+          find "$DEST" -type f | sort
+
+      - name: Build recoveryimage
+        run: |
+          set -euo pipefail
+          cd "$HOME/twrp"
+          export ALLOW_MISSING_DEPENDENCIES=true
+          export LC_ALL=C
+          export USE_CCACHE=1
+          export CCACHE_DIR="$HOME/.ccache"
+          ccache -M 5G
+          # shellcheck disable=SC1091
+          source build/envsetup.sh
+          lunch "twrp_${DEVICE}-eng"
+          mka recoveryimage -j"$(nproc)"
+
+      - name: Verify output
+        run: |
+          set -euo pipefail
+          OUT="$HOME/twrp/out/target/product/$DEVICE/recovery.img"
+          if [ ! -f "$OUT" ]; then
+            echo "::error::Build reported success but $OUT does not exist."
+            exit 1
+          fi
+          SIZE=$(stat -c%s "$OUT")
+          LIMIT=10485760
+          {
+            echo "### recovery.img"
+            echo ""
+            echo "| | |"
+            echo "|---|---|"
+            echo "| size | ${SIZE} bytes ($(awk "BEGIN{printf \"%.2f\", $SIZE/1048576}") MB) |"
+            echo "| partition limit | ${LIMIT} bytes (10.00 MB) |"
+            echo "| branch | ${TWRP_BRANCH} |"
+            echo "| commit | ${GITHUB_SHA} |"
+            echo ""
+            echo '```'
+            sha256sum "$OUT"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          sha256sum "$OUT" > "$OUT.sha256"
+          if [ "$SIZE" -gt "$LIMIT" ]; then
+            echo "::warning::Image exceeds the 10 MB recovery partition and will not flash. Set TW_EXTRA_LANGUAGES := false and TW_INCLUDE_REPACKTOOLS := false, or confirm the real partition size."
+          fi
+
+      - name: Upload recovery image
+        uses: actions/upload-artifact@v4
+        with:
+          name: recovery-${{ env.DEVICE }}-${{ env.TWRP_BRANCH }}
+          path: |
+            ~/twrp/out/target/product/${{ env.DEVICE }}/recovery.img
+            ~/twrp/out/target/product/${{ env.DEVICE }}/recovery.img.sha256
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log-${{ github.run_id }}
+          path: ~/.ccache/ccache.log
+          if-no-files-found: ignore
+          retention-days: 7

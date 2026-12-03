@@ -1,0 +1,18 @@
+# TWRP flags -- <mount_point> <fstype> <device> [flags]
+#
+# VERIFY: device nodes as in recovery.fstab.
+
+# Image partitions
+/boot       emmc  /dev/block/bootdevice/by-name/boot      flags=display="Boot";backup=1;flashimg=1
+/recovery   emmc  /dev/block/bootdevice/by-name/recovery  flags=display="Recovery";backup=1;flashimg=1
+
+# Removable storage
+/external_sd  vfat  /dev/block/mmcblk1p1  /dev/block/mmcblk1  flags=display="MicroSD Card";storage;wipeingui;removable
+/usb_otg      auto  /dev/block/sdg1       /dev/block/sdg     flags=display="USB OTG";storage;wipeingui;removable
+
+# Removed from the original file:
+#   /super -- there is no super partition on this device
+#   /sdcard on mmcblk0p4 -- TWRP exposes internal storage through /data/media
+#                           once /data is mounted. If this unit really carries
+#                           a separate vfat sdcard partition, re-add:
+#   /sdcard  vfat  /dev/block/mmcblk0p4  flags=display="Internal SD";storage

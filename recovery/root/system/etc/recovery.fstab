@@ -1,0 +1,23 @@
+# Android fstab file -- v2 format, required by TWRP 3.x / Android 7.1 trees.
+#
+# <src>  <mnt_point>  <type>  <mnt_flags and options>  <fs_mgr_flags>
+#
+# VERIFY: every device node below must be confirmed on the actual handset:
+#   adb shell ls -l /dev/block/bootdevice/by-name/
+#   adb shell cat /proc/partitions
+# Block numbers from the original v1 file were:
+#   mmcblk0p2 = cache   mmcblk0p3 = userdata
+#   mmcblk0p4 = internal sdcard (vfat)   mmcblk0p6 = system
+# by-name symlinks are used here because mmcblk numbering shifts between
+# firmware builds. If bootdevice/by-name does not exist on this unit, fall
+# back to the mmcblk0pN nodes.
+
+/dev/block/bootdevice/by-name/system    /system      ext4    ro,barrier=1                            wait
+/dev/block/bootdevice/by-name/userdata  /data        ext4    noatime,nosuid,nodev,barrier=1,noauto_da_alloc  wait,check
+/dev/block/bootdevice/by-name/cache     /cache       ext4    noatime,nosuid,nodev,barrier=1           wait,check
+/dev/block/bootdevice/by-name/misc      /misc        emmc    defaults                                defaults
+/dev/block/bootdevice/by-name/boot      /boot        emmc    defaults                                defaults
+/dev/block/bootdevice/by-name/recovery  /recovery    emmc    defaults                                defaults
+
+# Removable storage
+/dev/block/mmcblk1p1                    /external_sd vfat    defaults                                wait

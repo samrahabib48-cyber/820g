@@ -1,0 +1,16 @@
+# Build output
+out/
+*.img
+*.img.sha256
+
+# Source tree, if someone syncs in place
+.repo/
+twrp/
+
+# Perch workspace config, not part of the device tree
+.perch/
+
+# Editor / OS noise
+.DS_Store
+Thumbs.db
+*.swp
